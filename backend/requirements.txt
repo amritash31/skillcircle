@@ -1,0 +1,16 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0.30
+alembic>=1.13
+psycopg[binary]>=3.2
+pydantic>=2.7
+pydantic-settings>=2.3
+email-validator>=2.1
+argon2-cffi>=23.1
+pyjwt>=2.8
+python-multipart>=0.0.9
+pillow>=10.3
+pytest>=8.2
+httpx>=0.27
+boto3>=1.34          # only used when STORAGE_BACKEND=s3
+moto[s3]>=5.0        # tests only (fake in-memory S3)
