@@ -2,8 +2,8 @@
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,7 @@ _HEADERS = {
 
 @router.get("/media/{media_id}")
 def get_media(
+    request: Request,
     media_id: uuid.UUID,
     variant: Literal["file", "preview", "thumb", "poster"] | None = None,
     user: User = Depends(get_current_user),
@@ -69,13 +70,26 @@ def get_media(
         return FileResponse(path, media_type=ctype, headers=_HEADERS)  # supports HTTP Range for video seeking
     if not storage.exists(key):
         raise not_found()
-    f = storage.open(key)
 
-    def _iter():
+    # Remote storage (S3 etc.): stream through the API, honouring Range so video seeking works.
+    total = storage.size(key)
+    start, end, partial = 0, total - 1, False
+    rng = request.headers.get("range", "")
+    if rng.startswith("bytes=") and "," not in rng:
+        a, _, b = rng[6:].partition("-")
         try:
-            while chunk := f.read(1024 * 256):
-                yield chunk
-        finally:
-            f.close()
-
-    return StreamingResponse(_iter(), media_type=ctype, headers=_HEADERS)
+            if a == "":  # suffix range: last N bytes
+                start, end = max(total - int(b), 0), total - 1
+            else:
+                start = int(a)
+                end = min(int(b), total - 1) if b else total - 1
+        except ValueError:
+            start, end = 0, total - 1
+        else:
+            if start > end or start >= total:
+                return Response(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+            partial = True
+    headers = {**_HEADERS, "Accept-Ranges": "bytes", "Content-Length": str(end - start + 1)}
+    if partial:
+        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+    return StreamingResponse(storage.read_range(key, start, end), status_code=206 if partial else 200, media_type=ctype, headers=headers)
